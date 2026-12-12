@@ -1,0 +1,667 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>I LOVE YOU · 3D Heart</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: #09080c;
+      color: #f4eef7;
+      font-family: Consolas, Menlo, "DejaVu Sans Mono", "Courier New", monospace;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 12px;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+      color: #b9b0c4;
+    }
+    button, label.btn {
+      background: #1b1724;
+      color: #ff9ec9;
+      border: 1px solid #3c324e;
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button:hover, label.btn:hover {
+      border-color: #ff7ab6;
+      background: #251f32;
+    }
+    input[type="file"] { display: none; }
+    .stage-wrap {
+      position: relative;
+      width: min(95vw, calc(85vh * (1080 / 960)));
+      aspect-ratio: 1080 / 960;
+      box-shadow: 0 18px 60px rgba(0, 0, 0, 0.75);
+      border-radius: 8px;
+      overflow: hidden;
+      background: #000;
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <label class="btn" for="spriteDir">Nạp thư mục sprites (tùy chọn)</label>
+    <input id="spriteDir" type="file" webkitdirectory directory multiple />
+    <button id="btnPause">Tạm dừng [Space]</button>
+    <button id="btnRestart">Chạy lại [R]</button>
+    <button id="btnShot">Chụp ảnh [S]</button>
+    <span id="status">Đang dùng bộ cụm từ mẫu tích hợp</span>
+  </div>
+
+  <div class="stage-wrap">
+    <canvas id="view" width="1080" height="960"></canvas>
+  </div>
+
+  <script>
+    const LOOP = 20.0, BUILD = 3.0, TRAIL = 0.35;
+    const W = 1080, H = 960;
+    const CX = 540, CY = 480;
+    const WIDTH = 840;
+    const TEXT_PX = 19;
+    const PITCH = 21;
+    const GAP = 14;
+    const TURN = 10.0;
+    const WALL = 22;
+    const DOME = 70;
+    const WD = 2 * WALL + 8;
+
+    const RTL_LANGS = new Set(["Arabic", "Hebrew", "Persian", "Pashto", "Urdu", "Yiddish", "Uyghur"]);
+
+    const DEFAULT_PHRASES = [
+      ["English", "I LOVE YOU"],
+      ["Vietnamese", "ANH YÊU EM"],
+      ["Japanese", "愛してる"],
+      ["Korean", "사랑해"],
+      ["French", "JE T'AIME"],
+      ["Spanish", "TE QUIERO"],
+      ["German", "ICH LIEBE DICH"],
+      ["Italian", "TI AMO"],
+      ["Russian", "Я ТЕБЯ ЛЮБЛЮ"],
+      ["Arabic", "أحبك"],
+      ["Hindi", "मैं तुमसे प्यार करता हूँ"],
+      ["Portuguese", "EU TE AMO"],
+      ["Turkish", "SENİ SEVİYORUM"],
+      ["Thai", "ฉันรักคุณ"]
+    ];
+
+    const HALF = [
+      [0.0, -0.3575], [0.0301, -0.3662], [0.0563, -0.3844], [0.0825, -0.4024], [0.109, -0.4199],
+      [0.1373, -0.4328], [0.1671, -0.4422], [0.1981, -0.4489], [0.231, -0.4507], [0.264, -0.4489],
+      [0.2947, -0.4418], [0.3236, -0.430222], [0.349, -0.41], [0.3738, -0.3887], [0.3993, -0.3687],
+      [0.4241, -0.3474], [0.4442, -0.322], [0.4604, -0.295], [0.4741, -0.267], [0.4852, -0.2379],
+      [0.4928, -0.2073], [0.4964, -0.1751], [0.4982, -0.1421], [0.4969, -0.109], [0.4928, -0.077],
+      [0.4857, -0.0462], [0.4767, -0.0162], [0.465, 0.0126], [0.4513, 0.0406], [0.4351, 0.0676],
+      [0.4176, 0.0941], [0.3988, 0.120222], [0.3788, 0.1454], [0.3562, 0.1698], [0.3319, 0.1923],
+      [0.3075, 0.2149], [0.2826, 0.2362], [0.2577, 0.2575], [0.2329, 0.2788], [0.208, 0.3001],
+      [0.1831, 0.3214], [0.1577, 0.3414], [0.1323, 0.3614], [0.1069, 0.3815], [0.0809, 0.4002],
+      [0.0548, 0.4185], [0.028, 0.4352], [0.0, 0.4489]
+    ];
+
+    function clamp01(x) { return Math.max(0, Math.min(1, x)); }
+    function smooth(x) {
+      const t = clamp01(x);
+      return t * t * (3 - 2 * t);
+    }
+
+    function buildHeartPolygon() {
+      const right = HALF.map(([fx, fy]) => [fx * WIDTH + CX, fy * WIDTH + CY]);
+      const left = [...right].reverse().map(([px, py]) => [2 * CX - px, py]);
+      return [...right, ...left];
+    }
+
+    function pointInPoly(px, py, poly) {
+      let inside = false;
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const [xi, yi] = poly[i];
+        const [xj, yj] = poly[j];
+        const intersect = ((yi > py) !== (yj > py)) &&
+          (px < ((xj - xi) * (py - yi)) / ((yj - yi) || 1e-9) + xi);
+        if (intersect) inside = !inside;
+      }
+      return inside;
+    }
+
+    function distToSegment(px, py, ax, ay, bx, by) {
+      const vx = bx - ax, vy = by - ay;
+      const wx = px - ax, wy = py - ay;
+      const len2 = vx * vx + vy * vy || 1e-9;
+      const u = Math.max(0, Math.min(1, (wx * vx + wy * vy) / len2));
+      const dx = px - (ax + u * vx);
+      const dy = py - (ay + u * vy);
+      return Math.hypot(dx, dy);
+    }
+
+    const POLY = buildHeartPolygon();
+    const INSIDE = new Uint8Array(W * H);
+    const DIST = new Float32Array(W * H);
+    let maxDist = 1e-5;
+
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        if (pointInPoly(x + 0.5, y + 0.5, POLY)) {
+          INSIDE[y * W + x] = 1;
+        }
+      }
+    }
+
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        if (!INSIDE[y * W + x]) continue;
+        let dMin = Infinity;
+        for (let i = 0; i < POLY.length; i++) {
+          const [ax, ay] = POLY[i];
+          const [bx, by] = POLY[(i + 1) % POLY.length];
+          const d = distToSegment(x + 0.5, y + 0.5, ax, ay, bx, by);
+          if (d < dMin) dMin = d;
+        }
+        DIST[y * W + x] = dMin;
+        if (dMin > maxDist) maxDist = dMin;
+      }
+    }
+
+    const RAD = new Float32Array(W * H);
+    const Z_RAW = new Float32Array(W * H);
+    for (let i = 0; i < W * H; i++) {
+      if (!INSIDE[i]) continue;
+      const rad = 1 - DIST[i] / maxDist;
+      RAD[i] = rad;
+      const d = DIST[i];
+      const lip = Math.exp(-(((d - 14) / 5.0) ** 2)) * 10 - Math.exp(-(((d - 34) / 7.0) ** 2)) * 7;
+      Z_RAW[i] = WALL + DOME * Math.sqrt(Math.max(0, 1 - rad * rad)) + lip;
+    }
+
+    const Z = new Float32Array(W * H);
+    for (let y = 1; y < H - 1; y++) {
+      for (let x = 1; x < W - 1; x++) {
+        const idx = y * W + x;
+        if (!INSIDE[idx]) continue;
+        let sum = 0, cnt = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const nIdx = (y + dy) * W + (x + dx);
+            if (INSIDE[nIdx]) { sum += Z_RAW[nIdx]; cnt++; }
+          }
+        }
+        Z[idx] = sum / (cnt || 1);
+      }
+    }
+
+    const ZX = new Float32Array(W * H);
+    const ZY = new Float32Array(W * H);
+    for (let y = 1; y < H - 1; y++) {
+      for (let x = 1; x < W - 1; x++) {
+        const idx = y * W + x;
+        if (!INSIDE[idx]) continue;
+        ZX[idx] = (Z[idx + 1] - Z[idx - 1]) * 0.5;
+        ZY[idx] = (Z[(y + 1) * W + x] - Z[(y - 1) * W + x]) * 0.5;
+      }
+    }
+
+    const RUNS = [];
+    for (let y = 0; y < H; y++) {
+      let x = 0;
+      while (x < W) {
+        if (!INSIDE[y * W + x]) { x++; continue; }
+        const start = x;
+        while (x < W && INSIDE[y * W + x]) x++;
+        RUNS.push([y, start, x - 1]);
+      }
+    }
+
+    function makeTextSprite(label, isRTL) {
+      const c = document.createElement("canvas");
+      const ctx = c.getContext("2d");
+      const fontSize = 48;
+      ctx.font = `700 ${fontSize}px "Segoe UI", Arial, sans-serif`;
+      const metrics = ctx.measureText(label);
+      const w = Math.max(16, Math.ceil(metrics.width) + 12);
+      const h = Math.max(16, Math.ceil(fontSize * 1.25));
+      c.width = w;
+      c.height = h;
+      ctx.font = `700 ${fontSize}px "Segoe UI", Arial, sans-serif`;
+      ctx.fillStyle = "#ffffff";
+      ctx.textBaseline = "middle";
+      ctx.direction = isRTL ? "rtl" : "ltr";
+      ctx.textAlign = isRTL ? "right" : "left";
+      ctx.fillText(label, isRTL ? w - 6 : 6, h / 2);
+      const img = ctx.getImageData(0, 0, w, h).data;
+      const alpha = new Float32Array(w * h);
+      let minX = w, minY = h, maxX = -1, maxY = -1;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const a = img[(y * w + x) * 4 + 3] / 255;
+          alpha[y * w + x] = a;
+          if (a > 0.05) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      if (maxX < minX) return { w: 12, h: 12, alpha: new Float32Array(144) };
+      const tw = maxX - minX + 1, th = maxY - minY + 1;
+      const trimmed = new Float32Array(tw * th);
+      for (let y = 0; y < th; y++) {
+        for (let x = 0; x < tw; x++) {
+          trimmed[y * tw + x] = alpha[(minY + y) * w + (minX + x)];
+        }
+      }
+      return { w: tw, h: th, alpha: trimmed };
+    }
+
+    let phrases = DEFAULT_PHRASES;
+    let sprites = [];
+    let layout = { 0: [], 1: [] };
+    let sideRows = [];
+    let baseScale = 1;
+
+    function fitRow(xl, xr, first, k, N) {
+      const span = xr - xl;
+      const picks = [];
+      let used = 0, j = first;
+      for (let step = 0; step < 40; step++) {
+        let chosen = null;
+        for (let tries = 0; tries < 12; tries++) {
+          const idx = (j + tries * 5) % N;
+          const w = sprites[idx].w * k;
+          if (used + w + (picks.length ? GAP : 0) <= span) {
+            chosen = [idx, w];
+            break;
+          }
+        }
+        if (!chosen) break;
+        used += chosen[1] + (picks.length ? GAP : 0);
+        picks.push(chosen);
+        j = chosen[0] + 7;
+      }
+      if (!picks.length) return [];
+      const totalW = picks.reduce((acc, [, w]) => acc + w, 0);
+      const gap = (span - totalW) / Math.max(picks.length - 1, 1);
+      const out = [];
+      let x = picks.length > 1 ? xl : xl + (span - picks[0][1]) / 2;
+      for (const [idx, w] of picks) {
+        out.push([idx, x, w]);
+        x += w + gap;
+      }
+      return out;
+    }
+
+    function rebuildLayout() {
+      const N = phrases.length;
+      sprites = phrases.map(([lang, text]) => makeTextSprite(text, RTL_LANGS.has(lang)));
+      baseScale = TEXT_PX / sprites[0].h;
+      layout = { 0: [], 1: [] };
+      const yStart = Math.floor(CY - 0.47 * WIDTH);
+      const yEnd = Math.floor(CY + 0.46 * WIDTH);
+      let r = 0;
+      for (let y = yStart; y < yEnd; y += PITCH, r++) {
+        const y0 = Math.max(y - Math.floor(TEXT_PX / 2), 0);
+        const y1 = Math.min(y + Math.floor(TEXT_PX / 2), H - 1);
+        const cols = [];
+        for (let x = 0; x < W; x++) {
+          let maxRad = 0;
+          for (let yy = y0; yy <= y1; yy++) {
+            const rv = RAD[yy * W + x];
+            if (rv > maxRad) maxRad = rv;
+          }
+          if (maxRad < 0.985) cols.push(x);
+        }
+        if (cols.length < 20) continue;
+        const runs = [];
+        let runStart = cols[0], prev = cols[0];
+        for (let i = 1; i < cols.length; i++) {
+          if (cols[i] - prev > 1) {
+            runs.push([runStart, prev]);
+            runStart = cols[i];
+          }
+          prev = cols[i];
+        }
+        runs.push([runStart, prev]);
+
+        for (const [xl, xr] of runs) {
+          if (xr - xl + 1 < 20) continue;
+          for (const side of [0, 1]) {
+            const fitted = fitRow(xl, xr, r * 13 + side * 29 + xl, baseScale, N);
+            fitted.forEach(([idx, x, w], j) => {
+              layout[side].push([r, j, idx, x, w, y]);
+            });
+          }
+        }
+      }
+      sideRows = Array.from(new Set(layout[0].map((item) => item[5]))).sort((a, b) => a - b);
+    }
+
+    rebuildLayout();
+
+    document.getElementById("spriteDir").addEventListener("change", async (ev) => {
+      const files = Array.from(ev.target.files || []);
+      const jsonFile = files.find((f) => f.name === "phrases.json");
+      if (!jsonFile) {
+        alert("Không tìm thấy phrases.json trong thư mục đã chọn.");
+        return;
+      }
+      const parsed = JSON.parse(await jsonFile.text());
+      const pngMap = new Map();
+      for (const f of files) {
+        if (/^\d+\.png$/i.test(f.name)) {
+          const bmp = await createImageBitmap(f);
+          const c = document.createElement("canvas");
+          c.width = bmp.width; c.height = bmp.height;
+          const ctx = c.getContext("2d");
+          ctx.drawImage(bmp, 0, 0);
+          const data = ctx.getImageData(0, 0, bmp.width, bmp.height).data;
+          const alpha = new Float32Array(bmp.width * bmp.height);
+          let minX = bmp.width, minY = bmp.height, maxX = -1, maxY = -1;
+          for (let y = 0; y < bmp.height; y++) {
+            for (let x = 0; x < bmp.width; x++) {
+              const a = data[(y * bmp.width + x) * 4 + 3] / 255;
+              alpha[y * bmp.width + x] = a;
+              if (a > 0.050222) {
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+              }
+            }
+          }
+          const tw = Math.max(1, maxX - minX + 1);
+          const th = Math.max(1, maxY - minY + 1);
+          const trimmed = new Float32Array(tw * th);
+          for (let y = 0; y < th; y++) {
+            for (let x = 0; x < tw; x++) {
+              trimmed[y * tw + x] = alpha[(minY + y) * bmp.width + (minX + x)];
+            }
+          }
+          pngMap.set(f.name.slice(0, 2), { w: tw, h: th, alpha: trimmed });
+        }
+      }
+      phrases = parsed;
+      rebuildLayout();
+      for (let i = 0; i < phrases.length; i++) {
+        const key = String(i).padStart(2, "0");
+        if (pngMap.has(key)) sprites[i] = pngMap.get(key);
+      }
+      baseScale = TEXT_PX / sprites[0].h;
+      document.getElementById("status").textContent = `Đã nạp ${phrases.length} cụm từ từ thư mục sprites`;
+    });
+
+    const SKY = [255 / 255, 240 / 255, 248 / 255];
+    const BAND = [78 / 255, 36 / 255, 70 / 255];
+    const FLOOR = [246 / 255, 168 / 255, 210 / 255];
+
+    function chromeColor(ry, rx) {
+      const sky = smooth((ry - 0.12) / 0.3);
+      const floor = smooth((-ry - 0.05) / 0.4);
+      const wBand = Math.max(0, 1 - sky - floor);
+      let r = BAND[0] * wBand + SKY[0] * sky + FLOOR[0] * floor;
+      let g = BAND[1] * wBand + SKY[1] * sky + FLOOR[1] * floor;
+      let b = BAND[2] * wBand + SKY[2] * sky + FLOOR[2] * floor;
+      const streak = Math.exp(-(((rx + 0.35) / 0.08) ** 2)) * smooth((ry + 0.1) / 0.3) * 0.5;
+      return [r + streak, g + streak, b + streak];
+    }
+
+    const faceCanvas = document.createElement("canvas");
+    faceCanvas.width = W; faceCanvas.height = H;
+    const faceCtx = faceCanvas.getContext("2d");
+
+    function buildFaceTex(t, side) {
+      faceCtx.clearRect(0, 0, W, H);
+      faceCtx.fillStyle = "#ffffff";
+      let count = 0;
+      for (const [r, j, idx, x, w, y] of layout[side]) {
+        const start = 0.1 + (((r * 7919 + j * 104729 + side * 31) % 997) / 997) * (BUILD - 0.6);
+        const shown = smooth((t - start) / 0.3);
+        if (shown > 0) {
+          const sp = sprites[idx];
+          const sh = Math.max(1, Math.round(sp.h * baseScale));
+          const sw = Math.max(1, Math.round(sp.w * baseScale));
+          const x0 = Math.round(x + w / 2 - sw / 2);
+          const y0 = Math.round(y - sh / 2);
+          if (shown < 1) {
+            const cut = Math.floor(sw * shown);
+            const isRtl = RTL_LANGS.has(phrases[idx][0]);
+            if (isRtl) {
+              faceCtx.fillRect(x0 + (sw - cut), y0, cut, sh);
+            } else {
+              faceCtx.fillRect(x0, y0, cut, sh);
+            }
+          } else {
+            faceCtx.fillRect(x0, y0, sw, sh);
+          }
+          count++;
+        }
+      }
+      return { data: faceCtx.getImageData(0, 0, W, H).data, count };
+    }
+
+    // Texture cho thành tường cạnh bên (end 0 = trái, end 1 = phải)
+    const sideCanvas = document.createElement("canvas");
+    sideCanvas.width = WD; sideCanvas.height = H;
+    const sideCtx = sideCanvas.getContext("2d");
+
+    function buildSideTex(t) {
+      const N = phrases.length;
+      const result = [null, null];
+      let count = 0;
+      for (const end of [0, 1]) {
+        sideCtx.clearRect(0, 0, WD, H);
+        sideCtx.fillStyle = "#ffffff";
+        sideRows.forEach((y, r) => {
+          let chosenIdx = 0;
+          let ks = baseScale;
+          for (let tries = 0; tries < N; tries++) {
+            const idx = (r * 17 + end * 41 + tries * 3) % N;
+            const candidateKs = Math.min(baseScale, (WD - 6) / sprites[idx].w);
+            chosenIdx = idx;
+            ks = candidateKs;
+            if (candidateKs >= baseScale * 0.55) break;
+          }
+          const start = 0.1 + (((r * 6007 + end * 911) % 997) / 997) * (BUILD - 0.6);
+          const shown = smooth((t - start) / 0.3);
+          if (shown > 0) {
+            const sp = sprites[chosenIdx];
+            const hh = Math.max(1, Math.round(sp.h * ks));
+            const ww = Math.max(1, Math.round(sp.w * ks));
+            const x0 = Math.round(WD / 2 - ww / 2);
+            const y0 = Math.round(y - hh / 2);
+            if (y0 >= 0 && y0 + hh <= H && x0 >= 0) {
+              const drawW = shown < 1 ? Math.floor(ww * shown) : ww;
+              sideCtx.fillRect(x0, y0, drawW, hh);
+              count++;
+            }
+          }
+        });
+        result[end] = sideCtx.getImageData(0, 0, WD, H).data;
+      }
+      return { tex: result, count };
+    }
+
+    const canvas = document.getElementById("view");
+    const ctx = canvas.getContext("2d");
+    const trailCanvas = document.createElement("canvas");
+    trailCanvas.width = W; trailCanvas.height = H;
+    const trailCtx = trailCanvas.getContext("2d");
+
+    const glowCanvas = document.createElement("canvas");
+    glowCanvas.width = W; glowCanvas.height = H;
+    const glowCtx = glowCanvas.getContext("2d");
+
+    function renderFrame(t) {
+      const f0 = buildFaceTex(t, 0);
+      const f1 = buildFaceTex(t, 1);
+      const sideInfo = buildSideTex(t);
+
+      const frameImg = ctx.createImageData(W, H);
+      const out = frameImg.data;
+      const th = (2 * Math.PI * t) / TURN;
+      const c = Math.cos(th), s = Math.sin(th);
+
+      for (const [y, xl, xr] of RUNS) {
+        for (let xPix = xl; xPix <= xr; xPix++) {
+          const idx = y * W + xPix;
+          const x = xPix - CX;
+          const z = Z[idx];
+          const zx = ZX[idx], zy = ZY[idx];
+          const norm = Math.hypot(zx, zy, 1);
+
+          const texFront = f0.data[idx * 4] / 255;
+          const mirX = Math.max(0, Math.min(W - 1, 2 * CX - xPix));
+          const texBack = f1.data[(y * W + mirX) * 4] / 255;
+
+          const candidates = [
+            {
+              X: x, D: z, tex: texFront,
+              nx: -zx / norm, ny: zy / norm, nz: 1 / norm,
+              isWall: false
+            },
+            {
+              X: x, D: -z, tex: texBack,
+              nx: zx / norm, ny: zy / norm, nz: -1 / norm,
+              isWall: false
+            }
+          ];
+
+          // Thêm các điểm dọc theo thành tường ở hai đầu đoạn ngang (xl và xr)
+          for (const [end, xe] of [[0, xl], [1, xr]]) {
+            const ze = Math.max(Z[y * W + xe], WALL * 0.8);
+            const wallData = sideInfo.tex[end];
+            for (let zs = -ze; zs <= ze; zs += 1.4) {
+              const u = Math.max(0, Math.min(WD - 1, Math.floor(((end === 0 ? (ze - zs) : (zs + ze)) / (2 * ze)) * (WD - 1))));
+              const wTex = wallData[(y * WD + u) * 4] / 255;
+              if (wTex > 0.02) {
+                candidates.push({
+                  X: xe - CX,
+                  D: zs,
+                  tex: wTex,
+                  nx: end === 0 ? -1.0 : 1.0,
+                  ny: 0.12,
+                  nz: 0.0,
+                  isWall: true
+                });
+              }
+            }
+          }
+
+          for (const pt of candidates) {
+            if (pt.tex <= 0.02) continue;
+            const sx = Math.round(pt.X * c + pt.D * s + CX);
+            if (sx < 0 || sx >= W) continue;
+            const nxr = pt.nx * c + pt.nz * s;
+            const nzr = -pt.nx * s + pt.nz * c;
+            if (nzr <= -0.05) continue;
+            const ry = pt.isWall ? 0.25 : 2 * nzr * pt.ny;
+            const rx = 2 * nzr * nxr;
+            const [cr, cg, cb] = chromeColor(ry, rx);
+            const rim = Math.max(0, Math.min(1, 1 - Math.abs(nzr)));
+            const boost = pt.tex * (0.95 + 0.8 * rim);
+            const oIdx = (y * W + sx) * 4;
+            out[oIdx] = Math.min(255, Math.round(cr * boost * 255));
+            out[oIdx + 1] = Math.min(255, Math.round(cg * boost * 255));
+            out[oIdx + 2] = Math.min(255, Math.round(cb * boost * 255));
+            out[oIdx + 3] = 255;
+          }
+        }
+      }
+
+      const tmp = document.createElement("canvas");
+      tmp.width = W; tmp.height = H;
+      tmp.getContext("2d").putImageData(frameImg, 0, 0);
+
+      trailCtx.globalCompositeOperation = "source-over";
+      trailCtx.fillStyle = `rgba(0, 0, 0, ${1 - TRAIL})`;
+      trailCtx.fillRect(0, 0, W, H);
+      trailCtx.globalCompositeOperation = "lighter";
+      trailCtx.drawImage(tmp, 0, 0);
+
+      ctx.globalCompositeOperation = "source-over";
+      ctx.clearRect(0, 0, W, H);
+      ctx.drawImage(trailCanvas, 0, 0);
+
+      glowCtx.clearRect(0, 0, W, H);
+      glowCtx.filter = "blur(6px)";
+      glowCtx.globalAlpha = 0.75;
+      glowCtx.drawImage(trailCanvas, 0, 0);
+      glowCtx.filter = "blur(20px)";
+      glowCtx.globalAlpha = 0.45;
+      glowCtx.drawImage(trailCanvas, 0, 0);
+      glowCtx.filter = "none";
+      glowCtx.globalAlpha = 1;
+
+      ctx.globalCompositeOperation = "lighter";
+      ctx.drawImage(glowCanvas, 0, 0);
+
+      const totalPhrases = f0.count + f1.count + sideInfo.count;
+      ctx.globalCompositeOperation = "source-over";
+      ctx.font = '17px Consolas, Menlo, "DejaVu Sans Mono", monospace';
+      ctx.fillStyle = "rgb(120, 112, 128)";
+      const hudY = H - 52;
+      ctx.fillText(`languages ${phrases.length}   phrases ${totalPhrases}`, 64, hudY);
+      ctx.fillText(`letters ${String(totalPhrases * 8).padStart(5, "0")}`, 64, hudY + 26);
+
+      const dot = Math.floor(t * 2) % 2 === 0 ? "●" : " ";
+      const tStr = `${dot} t ${t.toFixed(2).padStart(5, "0")}s`;
+      ctx.fillStyle = "rgb(255, 122, 182)";
+      ctx.textAlign = "right";
+      ctx.fillText(tStr, W - 64, 42);
+      ctx.textAlign = "left";
+    }
+
+    let t = 0, paused = false, lastTime = performance.now();
+
+    function togglePause() { paused = !paused; }
+    function restartAnim() {
+      t = 0;
+      trailCtx.clearRect(0, 0, W, H);
+    }
+    function takeShot() {
+      const a = document.createElement("a");
+      a.download = `heart_3d_${Math.floor(Date.now() / 1000)}.png`;
+      a.href = canvas.toDataURL("image/png");
+      a.click();
+    }
+
+    document.getElementById("btnPause").addEventListener("click", togglePause);
+    document.getElementById("btnRestart").addEventListener("click", restartAnim);
+    document.getElementById("btnShot").addEventListener("click", takeShot);
+
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space") { e.preventDefault(); togglePause(); }
+      else if (e.key === "r" || e.key === "R") restartAnim();
+      else if (e.key === "s" || e.key === "S") takeShot();
+    });
+
+    function loop(now) {
+      const dt = Math.min((now - lastTime) / 1000, 1 / 15);
+      lastTime = now;
+      if (!paused) {
+        t += dt;
+        if (t > LOOP) t -= LOOP;
+      }
+      renderFrame(t);
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
